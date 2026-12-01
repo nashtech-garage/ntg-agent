@@ -409,7 +409,7 @@ public class AgentFactory : IAgentFactory
 
             if (agent.AgentKind == AgentKind.Agent)
             {
-                var subAgentTools = await GetSubAgentToolsAsync(agent, userId, isAdmin);
+                var subAgentTools = await GetSubAgentToolsAsync(agent, tools.Select(t => t.Name), userId, isAdmin);
                 tools.AddRange(subAgentTools);
             }
         }
@@ -481,7 +481,7 @@ public class AgentFactory : IAgentFactory
         return string.IsNullOrWhiteSpace(agent.Instructions) ? null : agent.Instructions;
     }
 
-    private async Task<List<AITool>> GetSubAgentToolsAsync(Models.Agents.Agent agent, Guid? userId = null, bool isAdmin = false)
+    private async Task<List<AITool>> GetSubAgentToolsAsync(Models.Agents.Agent agent, IEnumerable<string> reservedToolNames, Guid? userId = null, bool isAdmin = false)
     {
         var bindings = await _agentDbContext.AgentSubAgents
             .Where(b => b.AgentId == agent.Id && b.IsEnabled)
@@ -498,6 +498,7 @@ public class AgentFactory : IAgentFactory
             .ToListAsync();
 
         var tools = new List<AITool>();
+        var usedToolNames = new HashSet<string>(reservedToolNames, StringComparer.Ordinal);
         foreach (var subAgent in subAgents)
         {
             // Per-role access gate: only expose an sub-agent the caller may use.
@@ -508,7 +509,8 @@ public class AgentFactory : IAgentFactory
             }
 
             var child = await CreateAgentFromConfigAsync(subAgent, userId, isAdmin);
-            var toolName = ToToolName(subAgent.Name, subAgent.Id);
+            var toolName = ToolNameSanitizer.MakeUnique(
+                ToolNameSanitizer.FromAgentName(subAgent.Name, subAgent.Id), subAgent.Id, usedToolNames);
             var toolDescription = !string.IsNullOrWhiteSpace(subAgent.Description)
                 ? subAgent.Description
                 : (!string.IsNullOrWhiteSpace(subAgent.Instructions) ? subAgent.Instructions : subAgent.Name);
@@ -523,16 +525,6 @@ public class AgentFactory : IAgentFactory
         }
 
         return tools;
-    }
-
-    // Function/tool names must be a safe identifier; derive one from the agent name and
-    // fall back to a stable id-based name when it sanitizes to empty.
-    private static string ToToolName(string? name, Guid agentId)
-    {
-        var sanitized = new string((name ?? string.Empty)
-            .Select(ch => char.IsLetterOrDigit(ch) || ch == '_' || ch == '-' ? ch : '_')
-            .ToArray()).Trim('_');
-        return string.IsNullOrWhiteSpace(sanitized) ? $"agent_{agentId:N}" : sanitized;
     }
 
 
