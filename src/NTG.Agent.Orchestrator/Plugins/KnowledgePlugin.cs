@@ -7,6 +7,9 @@ namespace NTG.Agent.Orchestrator.Plugins;
 
 public sealed class KnowledgePlugin
 {
+    /// <summary>Name the knowledge search tool is exposed to the model under.</summary>
+    public const string ToolName = "memory";
+
     private readonly IKnowledgeService _knowledgeService;
     private readonly Guid _agentId;
 
@@ -66,6 +69,6 @@ public sealed class KnowledgePlugin
 
     public AITool AsAITool()
     {
-        return AIFunctionFactory.Create(this.SearchAsync, new AIFunctionFactoryOptions { Name = "memory" });
+        return AIFunctionFactory.Create(this.SearchAsync, new AIFunctionFactoryOptions { Name = ToolName });
     }
 }

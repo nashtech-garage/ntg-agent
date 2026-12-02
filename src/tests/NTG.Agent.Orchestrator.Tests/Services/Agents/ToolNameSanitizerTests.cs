@@ -99,4 +99,36 @@ public class ToolNameSanitizerTests
 
         Assert.That(result, Is.EqualTo("agent_d95ba6c5b75d4df2934e2d19b7d72d66"));
     }
+
+    [Test]
+    public void MakeUnique_IdBasedFallbackAlsoTaken_AppendsCounterUntilFree()
+    {
+        var used = new HashSet<string>
+        {
+            "Ke_toan",
+            "Ke_toan_d95ba6c5",
+            "agent_d95ba6c5b75d4df2934e2d19b7d72d66",
+            "agent_d95ba6c5b75d4df2934e2d19b7d72d66_2",
+        };
+        var countBefore = used.Count;
+
+        var result = ToolNameSanitizer.MakeUnique("Ke_toan", AgentId, used);
+
+        Assert.That(result, Is.EqualTo("agent_d95ba6c5b75d4df2934e2d19b7d72d66_3"));
+        Assert.That(result, Does.Match(OpenAiToolName));
+        Assert.That(used, Has.Count.EqualTo(countBefore + 1));
+    }
+
+    [Test]
+    public void MakeUnique_NameOfReservedRuntimeTool_IsNotReused()
+    {
+        // A sub-agent named "Mémory" sanitizes to "Memory", which must not shadow the
+        // per-request "memory" knowledge tool (reserved case-insensitively by AgentFactory).
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "memory" };
+
+        var result = ToolNameSanitizer.MakeUnique(
+            ToolNameSanitizer.FromAgentName("Mémory", AgentId), AgentId, used);
+
+        Assert.That(result, Is.EqualTo("Memory_d95ba6c5"));
+    }
 }

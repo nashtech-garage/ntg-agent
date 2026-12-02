@@ -40,7 +40,9 @@ public static class ToolNameSanitizer
 
     /// <summary>
     /// Returns <paramref name="toolName"/> if it is not yet in <paramref name="usedNames"/>,
-    /// otherwise a variant suffixed with part of the agent id; the result is added to the set.
+    /// otherwise a variant suffixed with part of the agent id, then the id-based name, then the
+    /// id-based name with a counter. The result is always added to the set, so it is unique
+    /// under the set's comparer.
     /// </summary>
     public static string MakeUnique(string toolName, Guid agentId, ISet<string> usedNames)
     {
@@ -51,10 +53,16 @@ public static class ToolNameSanitizer
 
         var suffix = "_" + agentId.ToString("N")[..8];
         var candidate = toolName[..Math.Min(toolName.Length, MaxLength - suffix.Length)] + suffix;
-        if (!usedNames.Add(candidate))
+        if (usedNames.Add(candidate))
         {
-            candidate = FallbackName(agentId);
-            usedNames.Add(candidate);
+            return candidate;
+        }
+
+        var fallback = FallbackName(agentId);
+        candidate = fallback;
+        for (var counter = 2; !usedNames.Add(candidate); counter++)
+        {
+            candidate = $"{fallback}_{counter}";
         }
 
         return candidate;

@@ -11,6 +11,7 @@ using NTG.Agent.Common.Dtos.Constants;
 using NTG.Agent.Orchestrator.Data;
 using NTG.Agent.Orchestrator.Exceptions;
 using NTG.Agent.Orchestrator.Plugins;
+using NTG.Agent.Orchestrator.Services.Skills;
 using NTG.Agent.Common.Knowledge;
 using OpenAI;
 using OpenAI.Responses;
@@ -29,6 +30,18 @@ public class AgentFactory : IAgentFactory
     public string ToolContext { get; set; } = string.Empty;
 
     private Guid DefaultAgentId = new Guid("31CF1546-E9C9-4D95-A8E5-3C7C7570FEC5");
+
+    // Tools that are not baked in here but join the same request later: AgentService attaches
+    // the knowledge and skill tools per request, and the AG-UI client declares the A2UI tools.
+    // Sub-agent tool names must not take these, or the model receives duplicate tool names.
+    private static readonly string[] RuntimeToolNames =
+    [
+        KnowledgePlugin.ToolName,
+        SkillPrompt.LoadToolName,
+        SkillPrompt.RenderToolName,
+        A2uiPrompt.RenderToolName,
+        A2uiPrompt.EventToolName,
+    ];
 
     public AgentFactory(IConfiguration configuration, AgentDbContext agentDbContext, IKnowledgeService knowledgeService, AgentAccessService agentAccessService, RenderableToolCapture renderableToolCapture)
     {
@@ -409,7 +422,8 @@ public class AgentFactory : IAgentFactory
 
             if (agent.AgentKind == AgentKind.Agent)
             {
-                var subAgentTools = await GetSubAgentToolsAsync(agent, tools.Select(t => t.Name), userId, isAdmin);
+                var subAgentTools = await GetSubAgentToolsAsync(
+                    agent, tools.Select(t => t.Name).Concat(RuntimeToolNames), userId, isAdmin);
                 tools.AddRange(subAgentTools);
             }
         }
@@ -498,7 +512,8 @@ public class AgentFactory : IAgentFactory
             .ToListAsync();
 
         var tools = new List<AITool>();
-        var usedToolNames = new HashSet<string>(reservedToolNames, StringComparer.Ordinal);
+        // Case-insensitive, matching AgentService's check of client-declared tool names.
+        var usedToolNames = new HashSet<string>(reservedToolNames, StringComparer.OrdinalIgnoreCase);
         foreach (var subAgent in subAgents)
         {
             // Per-role access gate: only expose an sub-agent the caller may use.
