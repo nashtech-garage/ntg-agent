@@ -569,8 +569,11 @@ public class AgentService
         {
             // Client-supplied tools can declare any name, including one already registered
             // server-side. Providers reject duplicate names, so server-side tools win and the
-            // colliding client declaration is dropped.
+            // colliding client declaration is dropped. Server-side means both the per-request
+            // tools above and the ones AgentFactory baked into the agent (built-in, MCP, sub-agents).
+            var agentTools = agent.GetService<ChatOptions>()?.Tools ?? [];
             var serverToolNames = chatOptions.Tools
+                .Concat(agentTools)
                 .OfType<AIFunction>()
                 .Select(t => t.Name)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);

@@ -509,6 +509,9 @@ public class AgentFactory : IAgentFactory
 
         var subAgents = await _agentDbContext.Agents
             .Where(a => bindings.Contains(a.Id) && a.AgentKind == AgentKind.SubAgent && a.IsPublished)
+            // A fixed order decides which of two same-named sub-agents keeps the plain name.
+            .OrderBy(a => a.CreatedAt)
+            .ThenBy(a => a.Id)
             .ToListAsync();
 
         var tools = new List<AITool>();
@@ -516,6 +519,11 @@ public class AgentFactory : IAgentFactory
         var usedToolNames = new HashSet<string>(reservedToolNames, StringComparer.OrdinalIgnoreCase);
         foreach (var subAgent in subAgents)
         {
+            // Named before the access check, so a sub-agent's tool name does not depend on
+            // which of its siblings the caller is allowed to see.
+            var toolName = ToolNameSanitizer.MakeUnique(
+                ToolNameSanitizer.FromAgentName(subAgent.Name, subAgent.Id), subAgent.Id, usedToolNames);
+
             // Per-role access gate: only expose an sub-agent the caller may use.
             // The plugin re-checks access at call time as defense in depth.
             if (!await _agentAccessService.HasAccessAsync(subAgent.Id, userId, isAdmin))
@@ -524,8 +532,6 @@ public class AgentFactory : IAgentFactory
             }
 
             var child = await CreateAgentFromConfigAsync(subAgent, userId, isAdmin);
-            var toolName = ToolNameSanitizer.MakeUnique(
-                ToolNameSanitizer.FromAgentName(subAgent.Name, subAgent.Id), subAgent.Id, usedToolNames);
             var toolDescription = !string.IsNullOrWhiteSpace(subAgent.Description)
                 ? subAgent.Description
                 : (!string.IsNullOrWhiteSpace(subAgent.Instructions) ? subAgent.Instructions : subAgent.Name);
