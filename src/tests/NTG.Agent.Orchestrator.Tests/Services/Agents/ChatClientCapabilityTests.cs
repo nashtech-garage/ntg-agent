@@ -216,6 +216,18 @@ public class ChatClientCapabilityTests
     }
 
     [Test]
+    public async Task GenerativeUiClient_FrontendToolNamedLikeAgentTool_IsDropped()
+    {
+        // A tool AgentFactory baked into the agent (here a sub-agent or MCP tool that happens to
+        // share the client tool's name) wins; offering both would send duplicate tool names.
+        _agentFactory.Agent.BakedInTools.Add(AIFunctionFactory.Create(() => "ok", "Change_Background"));
+
+        await RunAsync(ChatClientCapabilities.GenerativeUi, frontendToolsJson: FrontendTools);
+
+        Assert.That(ToolNames(), Has.Member(A2uiPrompt.RenderToolName).And.No.Member("change_background"));
+    }
+
+    [Test]
     public async Task GenerativeUiClient_DirectFrontendDefinitions_PreserveToolMetadata()
     {
         using var schemaDocument = JsonDocument.Parse(

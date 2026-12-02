@@ -52,6 +52,12 @@ internal sealed class CapturingAgent : AIAgent
 
     public string NonStreamingResponseText { get; set; } = "Done.";
 
+    /// <summary>
+    /// Tools baked into the agent itself, as AgentFactory does for built-in, MCP and sub-agent
+    /// tools. Surfaced through <see cref="GetService"/> the way a real ChatClientAgent exposes them.
+    /// </summary>
+    public List<AITool> BakedInTools { get; } = [];
+
     /// <summary>Runs once per streamed run, before the reply — the seam for simulating a tool call.</summary>
     public Action? OnRun { get; set; }
 
@@ -86,6 +92,11 @@ internal sealed class CapturingAgent : AIAgent
         Messages = [.. messages];
         return Task.FromResult(new AgentResponse(new ChatMessage(ChatRole.Assistant, NonStreamingResponseText)));
     }
+
+    public override object? GetService(Type serviceType, object? serviceKey = null) =>
+        serviceType == typeof(ChatOptions) && serviceKey is null && BakedInTools.Count > 0
+            ? new ChatOptions { Tools = [.. BakedInTools] }
+            : base.GetService(serviceType, serviceKey);
 
     protected override ValueTask<AgentSession> CreateSessionCoreAsync(CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
