@@ -1,7 +1,5 @@
 ﻿using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.SemanticKernel.Data;
-using Microsoft.SemanticKernel.Plugins.Web.Google;
 using NTG.Agent.AITools.SearchOnlineTool.Services;
 
 namespace NTG.Agent.AITools.SearchOnlineTool.Extensions;
@@ -13,24 +11,32 @@ public static class AiToolRegistrationExtensions
             .WithToolsFromAssembly(typeof(AiToolRegistrationExtensions).Assembly);
 
         var services = mcpServerBuilder.Services;
-        services.AddSingleton<ITextSearchService, GoogleTextSearchService>();
+        services.AddHttpClient();
         services.AddSingleton<IWebScraper, WebScraper>();
 
-        // register GoogleTextSearch as ITextSearch
-        services.AddSingleton<ITextSearch>(serviceProvider =>
+        services.AddSingleton<ITextSearchService>(serviceProvider =>
         {
             var configuration = serviceProvider.GetRequiredService<IConfiguration>();
+            var httpClient = serviceProvider.GetRequiredService<IHttpClientFactory>().CreateClient();
+            var apiKey = configuration["WebSearch:ApiKey"];
+            var googleApiKey = configuration["Google:ApiKey"];
 
-            // read settings
-            var apiKey = configuration["Google:ApiKey"]
-                ?? throw new InvalidOperationException("Google:ApiKey is missing.");
-            var cseId = configuration["Google:SearchEngineId"]
-                ?? throw new InvalidOperationException("Google:SearchEngineId is missing.");
-#pragma warning disable SKEXP0050 // Type is for evaluation purposes only and is subject to change or removal in future updates. Suppress this diagnostic to proceed.
-            return new GoogleTextSearch(
-                initializer: new() { ApiKey = apiKey },
-                searchEngineId: cseId);
-#pragma warning restore SKEXP0050 // Type is for evaluation purposes only and is subject to change or removal in future updates. Suppress this diagnostic to proceed.
+            // WebSearch:Provider picks the provider. When it is unset, a setup that only has the
+            // older Google settings keeps using Google; anything else defaults to Tavily.
+            var provider = configuration["WebSearch:Provider"]?.Trim();
+            if (string.IsNullOrEmpty(provider))
+            {
+                provider = string.IsNullOrWhiteSpace(apiKey) && !string.IsNullOrWhiteSpace(googleApiKey) ? "google" : "tavily";
+            }
+
+            return provider.ToLowerInvariant() switch
+            {
+                "tavily" => new TavilyTextSearchService(httpClient, apiKey),
+                "serpapi" => new SerpApiTextSearchService(httpClient, apiKey),
+                "google" => new GoogleTextSearchService(httpClient, googleApiKey, configuration["Google:SearchEngineId"]),
+                _ => throw new InvalidOperationException(
+                    $"Unsupported WebSearch:Provider '{provider}'. Supported providers: Tavily, SerpApi, Google.")
+            };
         });
 
         return mcpServerBuilder;

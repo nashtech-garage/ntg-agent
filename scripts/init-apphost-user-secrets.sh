@@ -56,6 +56,7 @@ Sets NTG.Agent.AppHost user secrets. Per value:
   exported env var → prompt (TTY only) → $REPO_ROOT/.env → default.
 
 Env/.env keys: SA_PASSWORD,
+WEB_SEARCH_PROVIDER, WEB_SEARCH_API_KEY,
 GOOGLE_API_KEY, GOOGLE_SEARCH_ENGINE_ID,
 LIGHTRAG_PG_PASSWORD, LIGHTRAG_API_KEY,
 LIGHTRAG_IMAGE_TAG,
@@ -208,6 +209,20 @@ if [[ -z "$SA_PASSWORD" ]]; then
   echo "Without Parameters:sql-sa-password, Aspire silently holds every app at the parameter prompt." >&2
   exit 1
 fi
+
+resolve_field WEB_SEARCH_PROVIDER \
+  "Web search provider for MCP, Tavily or SerpApi [Enter for .env or Tavily]: " \
+  0 \
+  "WEB_SEARCH_PROVIDER" \
+  "WEB_SEARCH_PROVIDER" \
+  "__EMPTY__"
+
+resolve_field WEB_SEARCH_API_KEY \
+  "Web search API key (optional; Enter to skip): " \
+  1 \
+  "WEB_SEARCH_API_KEY" \
+  "WEB_SEARCH_API_KEY" \
+  "__EMPTY__"
 
 resolve_field GOOGLE_API_KEY \
   "Google API key (MCP) [Enter for .env or default placeholder]: " \
@@ -510,6 +525,16 @@ if [[ -n "$LIGHTRAG_DOCKER_CERT_PATH" && ! -f "$LIGHTRAG_DOCKER_CERT_PATH" ]]; t
 fi
 
 set_secret "Parameters:sql-sa-password" "$SA_PASSWORD"
+if [[ -n "$WEB_SEARCH_PROVIDER" ]]; then
+  set_secret "Parameters:web-search-provider" "$WEB_SEARCH_PROVIDER"
+else
+  remove_secret "Parameters:web-search-provider"
+fi
+if [[ -n "$WEB_SEARCH_API_KEY" ]]; then
+  set_secret "Parameters:web-search-api-key" "$WEB_SEARCH_API_KEY"
+else
+  remove_secret "Parameters:web-search-api-key"
+fi
 set_secret "Parameters:google-api-key" "$GOOGLE_API_KEY"
 set_secret "Parameters:google-search-engine-id" "$GOOGLE_SEARCH_ENGINE_ID"
 set_secret "Parameters:lightrag-pg-password" "$LIGHTRAG_PG_PASSWORD"

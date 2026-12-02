@@ -1,5 +1,4 @@
-﻿using Microsoft.SemanticKernel.Data;
-using ModelContextProtocol.Server;
+﻿using ModelContextProtocol.Server;
 using NTG.Agent.AITools.SearchOnlineTool.Dtos;
 using NTG.Agent.AITools.SearchOnlineTool.Extensions;
 using NTG.Agent.AITools.SearchOnlineTool.Services;
@@ -11,56 +10,64 @@ namespace NTG.Agent.MCP.Server.McpTools;
 [McpServerToolType]
 public sealed class SearchOnlineTool
 {
+    private const int MaxResults = 10;
+
     private readonly ITextSearchService _textSearchService;
 
     private readonly IWebScraper _webScraper;
 
     public SearchOnlineTool(
         ITextSearchService textSearchService,
-        IWebScraper webScraper )
+        IWebScraper webScraper)
     {
         _textSearchService = textSearchService;
         _webScraper = webScraper;
     }
 
-    [McpServerTool, Description("Search Online Web")]
+    [McpServerTool, Description("Search the web for up-to-date information, such as news, prices or anything that " +
+        "may have changed after your training data. Returns the title, URL and content of each result; cite the URLs " +
+        "you use.")]
     public async Task<string> SearchOnlineAsync(
     [Description("the value to search")] string query,
-    [Description("Maximum number of online search results to fetch")] int top = 3)
+    [Description("Maximum number of online search results to fetch")] int top = 3,
+    CancellationToken cancellationToken = default)
     {
-        var results = new List<WebSearchResult>();
-
-        // 1️. Get search results
-        var textSearchResults = new List<TextSearchResult>();
-        await foreach (var item in _textSearchService.SearchAsync(query, top))
+        IReadOnlyList<WebSearchResult> results;
+        try
         {
-            textSearchResults.Add(item);
+            results = await _textSearchService.SearchAsync(query, Math.Clamp(top, 1, MaxResults), cancellationToken);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return $"Web search failed: {ex.Message}";
         }
 
-        // 2️. Import pages in parallel
-        var importTasks = textSearchResults
-            .Where(r => !string.IsNullOrEmpty(r.Link))
-            .Select(async result =>
-            {
-                try
-                {
-                    var webPage = await _webScraper.GetContentAsync(result.Link!);
-                    var htmlContent = webPage.Content.ToString();
-                    var cleanedHtml = htmlContent.CleanHtml();
-                    results.Add(new WebSearchResult
-                    {
-                        Url = result.Link!,
-                        Content = cleanedHtml
-                    });
-                }
-                catch
-                {
-                    // ignore failures
-                }
-            });
+        if (!_textSearchService.ReturnsPageContent)
+        {
+            results = await Task.WhenAll(results.Select(result => WithPageContentAsync(result, cancellationToken)));
+        }
 
-        await Task.WhenAll(importTasks);
-        var serializedResult = JsonSerializer.Serialize(results);
-        return serializedResult;
+        return JsonSerializer.Serialize(results);
+    }
+
+    // Replaces the provider's snippet with the scraped page text, keeping the snippet if the page cannot be read.
+    private async Task<WebSearchResult> WithPageContentAsync(WebSearchResult result, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var webPage = await _webScraper.GetContentAsync(result.Url, cancellationToken);
+            var pageText = webPage.Success ? webPage.Content.ToString().CleanHtml() : string.Empty;
+            if (pageText.Length > 0)
+            {
+                result.Content = pageText;
+            }
+        }
+        catch (Exception ex) when ((ex is HttpRequestException or TaskCanceledException or UriFormatException)
+            && !cancellationToken.IsCancellationRequested)
+        {
+            // Keep the snippet.
+        }
+
+        return result;
     }
 }
