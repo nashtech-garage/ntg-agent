@@ -4,8 +4,12 @@ using System.Runtime.InteropServices;
 var builder = DistributedApplication.CreateBuilder(args);
 
 var saPassword = builder.AddParameter("sql-sa-password", secret: true);
-var googleApiKey = builder.AddParameter("google-api-key", secret: true);
-var googleSearchId = builder.AddParameter("google-search-engine-id", secret: true);
+// Web search for the MCP server: Tavily (default) or SerpApi. The Google parameters keep existing setups
+// working until Google retires the Custom Search JSON API on 2027-01-01.
+var webSearchProvider = builder.AddParameter("web-search-provider").AsOptional();
+var webSearchApiKey = builder.AddParameter("web-search-api-key", secret: true).AsOptional();
+var googleApiKey = builder.AddParameter("google-api-key", secret: true).AsOptional();
+var googleSearchId = builder.AddParameter("google-search-engine-id", secret: true).AsOptional();
 var pgPassword = builder.AddParameter("lightrag-pg-password", secret: true);
 var lightragApiKey = builder.AddParameter("lightrag-api-key", secret: true, value: "").AsOptional();
 var lightragImageTag = builder.AddParameter("lightrag-image-tag", secret: false);
@@ -76,6 +80,8 @@ var migrateOrchestrator = builder.AddExecutable(
 	.WaitForCompletion(migrateAdmin);
 
 var mcpServer = builder.AddDotnetProject("ntg-agent-mcp-server", "../NTG.Agent.MCP.Server/NTG.Agent.MCP.Server.csproj")
+	.WithEnvironment("WebSearch__Provider", webSearchProvider)
+	.WithEnvironment("WebSearch__ApiKey", webSearchApiKey)
 	.WithEnvironment("Google__ApiKey", googleApiKey)
 	.WithEnvironment("Google__SearchEngineId", googleSearchId);
 

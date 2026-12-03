@@ -1,4 +1,4 @@
-﻿using Microsoft.SemanticKernel.Data;
+﻿using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
 using NTG.Agent.AITools.SearchOnlineTool.Dtos;
 using NTG.Agent.AITools.SearchOnlineTool.Extensions;
@@ -11,56 +11,75 @@ namespace NTG.Agent.MCP.Server.McpTools;
 [McpServerToolType]
 public sealed class SearchOnlineTool
 {
+    private const int MaxResults = 10;
+
     private readonly ITextSearchService _textSearchService;
 
     private readonly IWebScraper _webScraper;
 
+    private readonly ILogger<SearchOnlineTool> _logger;
+
     public SearchOnlineTool(
         ITextSearchService textSearchService,
-        IWebScraper webScraper )
+        IWebScraper webScraper,
+        ILogger<SearchOnlineTool> logger)
     {
         _textSearchService = textSearchService;
         _webScraper = webScraper;
+        _logger = logger;
     }
 
-    [McpServerTool, Description("Search Online Web")]
+    [McpServerTool, Description("Search the web for up-to-date information, such as news, prices or anything that " +
+        "may have changed after your training data. Returns the title, URL and content of each result; cite the URLs " +
+        "you use.")]
     public async Task<string> SearchOnlineAsync(
     [Description("the value to search")] string query,
-    [Description("Maximum number of online search results to fetch")] int top = 3)
+    [Description("Maximum number of online search results to fetch")] int top = 3,
+    CancellationToken cancellationToken = default)
     {
-        var results = new List<WebSearchResult>();
-
-        // 1️. Get search results
-        var textSearchResults = new List<TextSearchResult>();
-        await foreach (var item in _textSearchService.SearchAsync(query, top))
+        if (string.IsNullOrWhiteSpace(query))
         {
-            textSearchResults.Add(item);
+            return "Web search failed: the query is empty.";
         }
 
-        // 2️. Import pages in parallel
-        var importTasks = textSearchResults
-            .Where(r => !string.IsNullOrEmpty(r.Link))
-            .Select(async result =>
-            {
-                try
-                {
-                    var webPage = await _webScraper.GetContentAsync(result.Link!);
-                    var htmlContent = webPage.Content.ToString();
-                    var cleanedHtml = htmlContent.CleanHtml();
-                    results.Add(new WebSearchResult
-                    {
-                        Url = result.Link!,
-                        Content = cleanedHtml
-                    });
-                }
-                catch
-                {
-                    // ignore failures
-                }
-            });
+        IReadOnlyList<WebSearchResult> results;
+        try
+        {
+            results = await _textSearchService.SearchAsync(query, Math.Clamp(top, 1, MaxResults), cancellationToken);
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogWarning(ex, "Web search failed.");
+            return $"Web search failed: {ex.Message}";
+        }
 
-        await Task.WhenAll(importTasks);
-        var serializedResult = JsonSerializer.Serialize(results);
-        return serializedResult;
+        if (!_textSearchService.ReturnsPageContent)
+        {
+            results = await Task.WhenAll(results.Select(result => WithPageContentAsync(result, cancellationToken)));
+        }
+
+        return JsonSerializer.Serialize(results);
+    }
+
+    // Replaces the provider's snippet with the scraped page text, keeping the snippet if the page cannot be read.
+    private async Task<WebSearchResult> WithPageContentAsync(WebSearchResult result, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var webPage = await _webScraper.GetContentAsync(result.Url, cancellationToken);
+            var pageText = webPage.Success ? webPage.Content.ToString().CleanHtml() : string.Empty;
+            if (pageText.Length > 0)
+            {
+                result.Content = pageText;
+            }
+        }
+        // One unreadable page (network error, timeout, open circuit, bad URL or content) must not fail the
+        // whole search, so any failure keeps the snippet. Only the caller's cancellation is rethrown.
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogInformation(ex, "Could not read {Url}; keeping the search snippet.", result.Url);
+        }
+
+        return result;
     }
 }

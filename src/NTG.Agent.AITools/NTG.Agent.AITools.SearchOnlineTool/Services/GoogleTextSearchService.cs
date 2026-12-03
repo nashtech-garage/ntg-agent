@@ -1,24 +1,55 @@
-﻿using Microsoft.SemanticKernel.Data;
-using Microsoft.SemanticKernel.Plugins.Web.Google;
+using NTG.Agent.AITools.SearchOnlineTool.Dtos;
+using NTG.Agent.AITools.SearchOnlineTool.Extensions;
 
 namespace NTG.Agent.AITools.SearchOnlineTool.Services;
 
-public class GoogleTextSearchService : ITextSearchService
+/// <summary>
+/// Searches with the Google Custom Search JSON API (https://developers.google.com/custom-search/v1/overview).
+/// Kept so existing Google setups keep working; Google retires this API on 2027-01-01. Google returns
+/// only a short snippet per result, so the pages are scraped for their content.
+/// </summary>
+public sealed class GoogleTextSearchService : ITextSearchService
 {
-    private readonly ITextSearch _googleTextSearch;
+    private const string SearchEndpoint = "https://www.googleapis.com/customsearch/v1";
 
-    public GoogleTextSearchService(ITextSearch googleTextSearch)
+    // The Custom Search JSON API returns at most 10 results per request.
+    private const int MaxResults = 10;
+
+    private readonly HttpClient _httpClient;
+    private readonly string? _apiKey;
+    private readonly string? _searchEngineId;
+
+    public GoogleTextSearchService(HttpClient httpClient, string? apiKey, string? searchEngineId)
     {
-        _googleTextSearch = googleTextSearch ?? throw new ArgumentNullException(nameof(googleTextSearch));
+        _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        _apiKey = apiKey;
+        _searchEngineId = searchEngineId;
     }
 
-    public async IAsyncEnumerable<TextSearchResult> SearchAsync(string query, int top)
-    {
-        var results = await _googleTextSearch.GetTextSearchResultsAsync(query, new() { Top = top });
+    public bool ReturnsPageContent => false;
 
-        await foreach (var result in results.Results)
+    public async Task<IReadOnlyList<WebSearchResult>> SearchAsync(string query, int top, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(_apiKey) || string.IsNullOrWhiteSpace(_searchEngineId))
         {
-            yield return result;
+            throw new InvalidOperationException(
+                "The Google search API key or engine ID is not configured on the server (WebSearch:ApiKey or Google:ApiKey, and Google:SearchEngineId).");
         }
+
+        var requestUri = $"{SearchEndpoint}?key={Uri.EscapeDataString(_apiKey)}&cx={Uri.EscapeDataString(_searchEngineId)}" +
+            $"&q={Uri.EscapeDataString(query)}&num={Math.Min(top, MaxResults)}";
+        using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
+
+        using var json = await _httpClient.SendSearchRequestAsync(request, "Google", cancellationToken);
+        // A query with no hits comes back without "items".
+        return json.RootElement.GetArrayOrEmpty("items")
+            .Select(item => new WebSearchResult
+            {
+                Title = item.GetStringOrEmpty("title"),
+                Url = item.GetStringOrEmpty("link"),
+                Content = item.GetStringOrEmpty("snippet")
+            })
+            .Where(result => result.Url.Length > 0)
+            .ToList();
     }
 }
