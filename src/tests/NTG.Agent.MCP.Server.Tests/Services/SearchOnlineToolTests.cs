@@ -1,7 +1,10 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NTG.Agent.AITools.SearchOnlineTool.Dtos;
 using NTG.Agent.AITools.SearchOnlineTool.Services;
 using NTG.Agent.MCP.Server.McpTools;
+using Polly.CircuitBreaker;
+using Polly.Timeout;
 using System.Text.Json;
 
 namespace NTG.Agent.MCP.Server.Tests.Services;
@@ -17,7 +20,7 @@ public sealed class SearchOnlineToolTests
     {
         _search = new Mock<ITextSearchService>();
         _scraper = new Mock<IWebScraper>();
-        _tool = new SearchOnlineTool(_search.Object, _scraper.Object);
+        _tool = new SearchOnlineTool(_search.Object, _scraper.Object, NullLogger<SearchOnlineTool>.Instance);
     }
 
     [Test]
@@ -60,6 +63,62 @@ public sealed class SearchOnlineToolTests
         var results = Parse(await _tool.SearchOnlineAsync("gold"));
 
         Assert.That(results.Select(r => r.Content), Is.EqualTo(new List<string> { "Snippet down", "Snippet blocked" }));
+    }
+
+    // Includes the Polly exceptions the host's standard resilience handler throws for timeouts and open circuits.
+    [Test]
+    public async Task SearchOnline_AnyPageFailure_KeepsThatSnippetAndOtherPages()
+    {
+        var failures = new Exception[]
+        {
+            new TimeoutRejectedException(),
+            new BrokenCircuitException(),
+            new TaskCanceledException("HttpClient.Timeout elapsed"),
+            new FormatException("Bad content type"),
+            new IOException("Connection reset")
+        };
+        var results = failures.Select((_, i) => Result($"https://fail{i}.example", $"Snippet {i}"))
+            .Append(Result("https://ok.example", "Snippet ok"))
+            .ToArray();
+        SetupSearch(returnsPageContent: false, results);
+        for (var i = 0; i < failures.Length; i++)
+        {
+            _scraper.Setup(s => s.GetContentAsync($"https://fail{i}.example", It.IsAny<CancellationToken>()))
+                .ThrowsAsync(failures[i]);
+        }
+        SetupPage("https://ok.example", "Page OK");
+
+        var parsed = Parse(await _tool.SearchOnlineAsync("gold"));
+
+        Assert.That(parsed.Select(r => r.Content),
+            Is.EqualTo(failures.Select((_, i) => $"Snippet {i}").Append("Page OK").ToList()));
+    }
+
+    [Test]
+    public async Task SearchOnline_CallerCancelsWhileScraping_Throws()
+    {
+        using var cts = new CancellationTokenSource();
+        SetupSearch(returnsPageContent: false, Result("https://a.example", "Snippet A"));
+        _scraper.Setup(s => s.GetContentAsync("https://a.example", It.IsAny<CancellationToken>()))
+            .Returns(async (string _, CancellationToken token) =>
+            {
+                await cts.CancelAsync();
+                token.ThrowIfCancellationRequested();
+                return new WebScraperResult();
+            });
+
+        await Assert.CatchAsync<OperationCanceledException>(() => _tool.SearchOnlineAsync("gold", cancellationToken: cts.Token));
+    }
+
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase("   ")]
+    public async Task SearchOnline_EmptyQuery_ReturnsReasonWithoutCallingProvider(string? query)
+    {
+        var result = await _tool.SearchOnlineAsync(query!);
+
+        Assert.That(result, Is.EqualTo("Web search failed: the query is empty."));
+        _search.VerifyNoOtherCalls();
     }
 
     [Test]

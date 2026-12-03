@@ -2,6 +2,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NTG.Agent.AITools.SearchOnlineTool.Extensions;
 using NTG.Agent.AITools.SearchOnlineTool.Services;
+using Polly.CircuitBreaker;
+using Polly.Timeout;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -178,6 +180,42 @@ public sealed class WebSearchProviderTests
         Assert.That(ex!.Message, Does.Contain("SerpApi returned an invalid response"));
     }
 
+    // Well-formed JSON in an unexpected shape means no usable results rather than an exception.
+    [TestCase("""{ "results": null, "organic_results": {}, "items": "none" }""")]
+    [TestCase("""[ { "url": "https://a.example" } ]""")]
+    [TestCase("""{ "results": [ 1, null, "x" ], "organic_results": [ [] ], "items": [ true ] }""")]
+    public async Task Search_UnexpectedJsonShape_ReturnsEmpty(string body)
+    {
+        var handler = new RecordingHandler(HttpStatusCode.OK, body);
+        var client = new HttpClient(handler);
+        ITextSearchService[] services =
+        [
+            new TavilyTextSearchService(client, TestApiKey),
+            new SerpApiTextSearchService(client, TestApiKey),
+            new GoogleTextSearchService(client, TestApiKey, "engine-id")
+        ];
+
+        foreach (var service in services)
+        {
+            Assert.That(await service.SearchAsync("gold", 3), Is.Empty, service.GetType().Name);
+        }
+    }
+
+    // The host's standard resilience handler throws Polly exceptions for timeouts and open circuits.
+    [Test]
+    public async Task Search_ResilienceHandlerRejects_ThrowsInvalidOperation()
+    {
+        foreach (Exception rejection in new Exception[] { new TimeoutRejectedException(), new BrokenCircuitException() })
+        {
+            var service = new TavilyTextSearchService(new HttpClient(new ThrowingHandler(rejection)), TestApiKey);
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => service.SearchAsync("gold", 3));
+
+            Assert.That(ex!.Message, Does.StartWith("Failed to reach Tavily"));
+            Assert.That(ex.InnerException, Is.SameAs(rejection));
+        }
+    }
+
     [TestCase(null, typeof(TavilyTextSearchService))]
     [TestCase("", typeof(TavilyTextSearchService))]
     [TestCase("Tavily", typeof(TavilyTextSearchService))]
@@ -195,11 +233,25 @@ public sealed class WebSearchProviderTests
     [TestCase(null, "google-key", typeof(GoogleTextSearchService))]
     [TestCase(TestApiKey, "google-key", typeof(TavilyTextSearchService))]
     [TestCase(null, null, typeof(TavilyTextSearchService))]
+    // "placeholder" was the old installer default, not a real key.
+    [TestCase(null, "placeholder", typeof(TavilyTextSearchService))]
     public void AddAiTool_ProviderUnset_FallsBackToGoogleOnlyWhenItIsTheOnlyKey(string? apiKey, string? googleApiKey, Type expected)
     {
         using var serviceProvider = BuildServices(provider: null, apiKey, googleApiKey);
 
         Assert.That(serviceProvider.GetRequiredService<ITextSearchService>(), Is.TypeOf(expected));
+    }
+
+    [TestCase(TestApiKey, "google-key", TestApiKey)]
+    [TestCase(null, "google-key", "google-key")]
+    public async Task AddAiTool_GoogleProvider_PrefersSharedApiKey(string? apiKey, string? googleApiKey, string expectedKey)
+    {
+        var handler = new RecordingHandler(HttpStatusCode.OK, GoogleResponse);
+        using var serviceProvider = BuildServices("Google", apiKey, googleApiKey, handler);
+
+        await serviceProvider.GetRequiredService<ITextSearchService>().SearchAsync("gold", 3);
+
+        Assert.That(handler.Request!.RequestUri!.Query, Does.Contain($"key={expectedKey}&"));
     }
 
     [Test]
@@ -212,7 +264,8 @@ public sealed class WebSearchProviderTests
         Assert.That(ex!.Message, Does.Contain("Unsupported WebSearch:Provider 'Bing'"));
     }
 
-    private static ServiceProvider BuildServices(string? provider, string? apiKey, string? googleApiKey)
+    private static ServiceProvider BuildServices(
+        string? provider, string? apiKey, string? googleApiKey, HttpMessageHandler? handler = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -228,7 +281,17 @@ public sealed class WebSearchProviderTests
         services.AddSingleton<IConfiguration>(configuration);
         services.AddLogging();
         services.AddMcpServer().AddAiTool();
+        if (handler is not null)
+        {
+            services.ConfigureHttpClientDefaults(client => client.ConfigurePrimaryHttpMessageHandler(() => handler));
+        }
         return services.BuildServiceProvider();
+    }
+
+    private sealed class ThrowingHandler(Exception exception) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromException<HttpResponseMessage>(exception);
     }
 
     // Returns a fixed response and records the request, so tests never hit the network.

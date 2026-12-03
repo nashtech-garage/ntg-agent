@@ -34,12 +34,7 @@ public sealed class SerpApiTextSearchService : ITextSearchService
 
         using var json = await _httpClient.SendSearchRequestAsync(request, "SerpApi", cancellationToken);
         // A query with no hits comes back as 200 with an "error" message and no organic_results.
-        if (!json.RootElement.TryGetProperty("organic_results", out var items))
-        {
-            return [];
-        }
-
-        return items.EnumerateArray()
+        return json.RootElement.GetArrayOrEmpty("organic_results")
             .Select(item => new WebSearchResult
             {
                 Title = item.GetStringOrEmpty("title"),

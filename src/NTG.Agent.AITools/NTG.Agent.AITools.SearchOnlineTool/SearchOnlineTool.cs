@@ -1,4 +1,5 @@
-﻿using ModelContextProtocol.Server;
+﻿using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Server;
 using NTG.Agent.AITools.SearchOnlineTool.Dtos;
 using NTG.Agent.AITools.SearchOnlineTool.Extensions;
 using NTG.Agent.AITools.SearchOnlineTool.Services;
@@ -16,12 +17,16 @@ public sealed class SearchOnlineTool
 
     private readonly IWebScraper _webScraper;
 
+    private readonly ILogger<SearchOnlineTool> _logger;
+
     public SearchOnlineTool(
         ITextSearchService textSearchService,
-        IWebScraper webScraper)
+        IWebScraper webScraper,
+        ILogger<SearchOnlineTool> logger)
     {
         _textSearchService = textSearchService;
         _webScraper = webScraper;
+        _logger = logger;
     }
 
     [McpServerTool, Description("Search the web for up-to-date information, such as news, prices or anything that " +
@@ -32,6 +37,11 @@ public sealed class SearchOnlineTool
     [Description("Maximum number of online search results to fetch")] int top = 3,
     CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return "Web search failed: the query is empty.";
+        }
+
         IReadOnlyList<WebSearchResult> results;
         try
         {
@@ -39,6 +49,7 @@ public sealed class SearchOnlineTool
         }
         catch (InvalidOperationException ex)
         {
+            _logger.LogWarning(ex, "Web search failed.");
             return $"Web search failed: {ex.Message}";
         }
 
@@ -62,10 +73,11 @@ public sealed class SearchOnlineTool
                 result.Content = pageText;
             }
         }
-        catch (Exception ex) when ((ex is HttpRequestException or TaskCanceledException or UriFormatException)
-            && !cancellationToken.IsCancellationRequested)
+        // One unreadable page (network error, timeout, open circuit, bad URL or content) must not fail the
+        // whole search, so any failure keeps the snippet. Only the caller's cancellation is rethrown.
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            // Keep the snippet.
+            _logger.LogInformation(ex, "Could not read {Url}; keeping the search snippet.", result.Url);
         }
 
         return result;

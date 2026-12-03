@@ -38,12 +38,7 @@ public sealed class TavilyTextSearchService : ITextSearchService
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
 
         using var json = await _httpClient.SendSearchRequestAsync(request, "Tavily", cancellationToken);
-        if (!json.RootElement.TryGetProperty("results", out var items))
-        {
-            return [];
-        }
-
-        return items.EnumerateArray()
+        return json.RootElement.GetArrayOrEmpty("results")
             .Select(item => new WebSearchResult
             {
                 Title = item.GetStringOrEmpty("title"),

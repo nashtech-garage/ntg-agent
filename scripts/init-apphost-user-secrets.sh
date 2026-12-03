@@ -225,18 +225,18 @@ resolve_field WEB_SEARCH_API_KEY \
   "__EMPTY__"
 
 resolve_field GOOGLE_API_KEY \
-  "Google API key (MCP) [Enter for .env or default placeholder]: " \
+  "Legacy Google API key (MCP, optional; Enter to skip): " \
   1 \
   "GOOGLE_API_KEY" \
   "GOOGLE_API_KEY" \
-  "placeholder"
+  "__EMPTY__"
 
 resolve_field GOOGLE_SEARCH_ENGINE_ID \
-  "Google Search Engine ID [Enter for .env or default placeholder]: " \
+  "Legacy Google Search Engine ID (optional; Enter to skip): " \
   0 \
   "GOOGLE_SEARCH_ENGINE_ID" \
   "GOOGLE_SEARCH_ENGINE_ID" \
-  "placeholder"
+  "__EMPTY__"
 
 resolve_field LIGHTRAG_PG_PASSWORD \
   "LightRAG PostgreSQL password [Enter for .env or auto-generate]: " \
@@ -535,8 +535,17 @@ if [[ -n "$WEB_SEARCH_API_KEY" ]]; then
 else
   remove_secret "Parameters:web-search-api-key"
 fi
-set_secret "Parameters:google-api-key" "$GOOGLE_API_KEY"
-set_secret "Parameters:google-search-engine-id" "$GOOGLE_SEARCH_ENGINE_ID"
+# "placeholder" was the old default for the Google values; store only real legacy credentials.
+if [[ -n "$GOOGLE_API_KEY" && "$GOOGLE_API_KEY" != "placeholder" ]]; then
+  set_secret "Parameters:google-api-key" "$GOOGLE_API_KEY"
+else
+  remove_secret "Parameters:google-api-key"
+fi
+if [[ -n "$GOOGLE_SEARCH_ENGINE_ID" && "$GOOGLE_SEARCH_ENGINE_ID" != "placeholder" ]]; then
+  set_secret "Parameters:google-search-engine-id" "$GOOGLE_SEARCH_ENGINE_ID"
+else
+  remove_secret "Parameters:google-search-engine-id"
+fi
 set_secret "Parameters:lightrag-pg-password" "$LIGHTRAG_PG_PASSWORD"
 if [[ -n "$LIGHTRAG_API_KEY" ]]; then
   set_secret "Parameters:lightrag-api-key" "$LIGHTRAG_API_KEY"

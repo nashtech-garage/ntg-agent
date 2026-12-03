@@ -33,7 +33,7 @@ public sealed class GoogleTextSearchService : ITextSearchService
         if (string.IsNullOrWhiteSpace(_apiKey) || string.IsNullOrWhiteSpace(_searchEngineId))
         {
             throw new InvalidOperationException(
-                "The Google search API key or engine ID is not configured on the server (Google:ApiKey, Google:SearchEngineId).");
+                "The Google search API key or engine ID is not configured on the server (WebSearch:ApiKey or Google:ApiKey, and Google:SearchEngineId).");
         }
 
         var requestUri = $"{SearchEndpoint}?key={Uri.EscapeDataString(_apiKey)}&cx={Uri.EscapeDataString(_searchEngineId)}" +
@@ -42,12 +42,7 @@ public sealed class GoogleTextSearchService : ITextSearchService
 
         using var json = await _httpClient.SendSearchRequestAsync(request, "Google", cancellationToken);
         // A query with no hits comes back without "items".
-        if (!json.RootElement.TryGetProperty("items", out var items))
-        {
-            return [];
-        }
-
-        return items.EnumerateArray()
+        return json.RootElement.GetArrayOrEmpty("items")
             .Select(item => new WebSearchResult
             {
                 Title = item.GetStringOrEmpty("title"),

@@ -1,3 +1,4 @@
+using Polly;
 using System.Net;
 using System.Text.Json;
 
@@ -20,8 +21,10 @@ internal static class HttpClientExtensions
         {
             response = await httpClient.SendAsync(request, cancellationToken);
         }
-        // HttpRequestException covers DNS/connection/TLS failures; TaskCanceledException covers timeouts.
-        catch (Exception ex) when ((ex is HttpRequestException or TaskCanceledException) && !cancellationToken.IsCancellationRequested)
+        // HttpRequestException covers DNS/connection/TLS failures and TaskCanceledException covers HttpClient timeouts.
+        // ExecutionRejectedException covers the host's standard resilience handler (timeouts, open circuit).
+        catch (Exception ex) when ((ex is HttpRequestException or TaskCanceledException or ExecutionRejectedException)
+            && !cancellationToken.IsCancellationRequested)
         {
             throw new InvalidOperationException($"Failed to reach {providerName}: {ex.Message}", ex);
         }
